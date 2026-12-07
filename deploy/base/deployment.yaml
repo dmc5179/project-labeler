@@ -1,0 +1,56 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: project-labeler
+  namespace: project-labeler
+  labels:
+    app.kubernetes.io/name: project-labeler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: project-labeler
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: project-labeler
+    spec:
+      serviceAccountName: project-labeler
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: manager
+          image: quay.io/example/project-labeler:0.1.0  # replace with your internal registry image
+          args:
+            - --lookup=static          # every Dev Spaces namespace gets project=unknown
+            - --label-key=project
+            - --default-value=unknown
+            - --resync-period=10m
+            - --leader-elect=true
+          ports:
+            - name: metrics
+              containerPort: 8080
+            - name: probes
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: probes
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

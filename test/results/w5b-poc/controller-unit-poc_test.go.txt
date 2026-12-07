@@ -1,0 +1,114 @@
+package controller
+
+// TEMPORARY adversarial-review PoC (w5b). Deleted after the review; a copy is
+// kept in test/results/w5b-poc/. Proves residual F-01 bypasses against the
+// fix in HEAD (namespace-name/annotation binding).
+
+import (
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+)
+
+// PoC 1: normalisation collision. Attacker "bob.smith" and victim "bob_smith"
+// are distinct usernames, but both render to "bob-smith-devspaces". The
+// attacker annotates their own namespace with the victim's username; the
+// template check passes and the controller looks up the VICTIM.
+func TestPocNormalisationCollisionBorrowsVictimValue(t *testing.T) {
+	lk := &fakeLookup{values: map[string]string{
+		"bob.smith": "attacker-project",
+		"bob_smith": "victim-project",
+	}}
+	r := newReconciler(lk, devSpacesNS("bob-smith-devspaces", "bob_smith", map[string]string{"project": "attacker-project"}))
+
+	_, ns, err := reconcileNS(t, r, "bob-smith-devspaces")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lk.calls) == 0 {
+		t.Fatal("expected the controller to look up the victim (proves the check passed)")
+	}
+	if got := ns.Labels["project"]; got != "victim-project" {
+		t.Fatalf("label=%q, want victim-project (borrow failed: check actually blocks this)", got)
+	}
+	t.Log("PROVEN: bob_smith annotation on bob.smith's namespace yields the victim's value")
+}
+
+// PoC 2: 63-char truncation collision. Two long usernames sharing a prefix
+// truncate to the same namespace name.
+func TestPocTruncationCollisionBorrowsVictimValue(t *testing.T) {
+	prefix := strings.Repeat("x", 63)
+	attacker := prefix + "a" // 64 chars
+	victim := prefix + "b"   // 64 chars, distinct user
+	if ExpectedNamespace("<username>-devspaces", attacker) != ExpectedNamespace("<username>-devspaces", victim) {
+		t.Fatal("premise failed: these usernames do not collide")
+	}
+	nsName := ExpectedNamespace("<username>-devspaces", attacker)
+
+	lk := &fakeLookup{values: map[string]string{victim: "victim-project"}}
+	r := newReconciler(lk, devSpacesNS(nsName, victim, map[string]string{"project": "attacker-project"}))
+	_, ns, err := reconcileNS(t, r, nsName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ns.Labels["project"]; got != "victim-project" {
+		t.Fatalf("label=%q, want victim-project (borrow failed: check actually blocks this)", got)
+	}
+	t.Log("PROVEN: long-username truncation collision lets the attacker borrow the victim's value")
+}
+
+// PoC 3: empty --namespace-template disables the check entirely; the original
+// F-01 attack (no collision needed) works again.
+func TestPocEmptyTemplateDisablesTheCheck(t *testing.T) {
+	lk := &fakeLookup{values: map[string]string{"bob": "victim-project"}}
+	r := newReconciler(lk, devSpacesNS("mallory-devspaces", "bob", nil))
+	r.NamespaceTemplate = "" // --namespace-template=""
+
+	_, ns, err := reconcileNS(t, r, "mallory-devspaces")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ns.Labels["project"]; got != "victim-project" {
+		t.Fatalf("label=%q, want victim-project", got)
+	}
+	t.Log("PROVEN: empty template re-opens the original F-01 forgery path")
+}
+
+// PoC 4: collision inventory for the report.
+func TestPocCollisionInventory(t *testing.T) {
+	tmpl := "<username>-devspaces"
+	for _, pair := range [][2]string{
+		{"bob.smith", "bob-smith"},
+		{"bob.smith", "bob_smith"},
+		{"Bob.Smith", "bob--smith"},
+		{"josé", "josè"},       // distinct unicode, same dashes
+		{"a_b", "a.b"},         // 1-char punct swap
+	} {
+		e1, e2 := ExpectedNamespace(tmpl, pair[0]), ExpectedNamespace(tmpl, pair[1])
+		if e1 != e2 {
+			t.Errorf("expected %q and %q to collide, got %q vs %q", pair[0], pair[1], e1, e2)
+		}
+	}
+}
+
+// PoC 5: what a namespace the attacker can create themselves yields
+// (pre-hijack of a Keycloak user whose namespace does not exist yet).
+func TestPocSelfCreatedNamespacePreHijack(t *testing.T) {
+	// The attacker (any namespace-creating user) creates "carol-devspaces"
+	// before carol ever logs in, labels it as a Dev Spaces namespace, and
+	// annotates it. The controller cannot distinguish this from Dev Spaces.
+	lk := &fakeLookup{values: map[string]string{"carol": "carol-project"}}
+	ns := &corev1.Namespace{
+		ObjectMeta: devSpacesNS("carol-devspaces", "carol", nil).ObjectMeta,
+	}
+	r := newReconciler(lk, ns)
+	_, got, err := reconcileNS(t, r, "carol-devspaces")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Labels["project"] != "carol-project" {
+		t.Fatalf("label=%q, want carol-project", got.Labels["project"])
+	}
+	t.Log("PROVEN: attacker-created namespace matching the template gets the victim's value (VAP identity-fields is Warn-only, so nothing blocks the attacker adding the selector label + annotation)")
+}

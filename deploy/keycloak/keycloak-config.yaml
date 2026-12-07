@@ -1,0 +1,19 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: project-labeler-keycloak
+  namespace: project-labeler
+data:
+  KEYCLOAK_URL: "https://keycloak.example.com"   # without /realms/<realm>
+  KEYCLOAK_REALM: "openshift"                    # realm used by the cluster's external OIDC
+  KEYCLOAK_CLIENT_ID: "project-labeler"             # confidential client, realm-management view-users only
+  KEYCLOAK_ATTRIBUTE: "project"                     # user attribute holding the label value
+  # ASSUMPTION (unverified): claim preferred_username, prefixPolicy NoPrefix, so
+  # che.eclipse.org/username equals the Keycloak username. See README.
+  # Must match authentication.config/cluster spec.oidcProviders[0].claimMappings.username:
+  #   claim preferred_username -> username, claim email -> email
+  KEYCLOAK_MATCH_FIELD: "username"
+  # Same value as claimMappings.username.prefix.prefixString (empty if prefixPolicy is NoPrefix)
+  USERNAME_PREFIX: ""
+  # Optional: mount a CA bundle and set KEYCLOAK_CA_FILE if Keycloak uses a private CA.

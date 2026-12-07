@@ -1,0 +1,7 @@
+/bin
+*.test
+cover.out
+/test/e2e/.work/
+# Keycloak client secrets written by deploy/keycloak/setup-realm.sh
+client-secret
+*.secret

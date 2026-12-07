@@ -1,0 +1,52 @@
+=== W5 fixes verification 2026-12-03T18:54:50-05:00 ===
+$ gofmt -l .
+exit=0
+$ go vet ./...
+exit=0
+$ go vet -tags integration ./test/integration/
+exit=0
+$ go test -count=1 ./...
+?   	github.com/dmc5179/project-labeler/cmd	[no test files]
+ok  	github.com/dmc5179/project-labeler/internal/controller	0.074s
+ok  	github.com/dmc5179/project-labeler/internal/labelvalue	0.002s
+ok  	github.com/dmc5179/project-labeler/internal/lookup	0.006s
+exit=0
+$ golangci-lint run ./...
+0 issues.
+exit=0
+$ yamllint -d "{extends: default, rules: {line-length: disable}}" deploy/
+exit=0  (rerun directly; the first attempt failed only because of eval quoting)
+$ shellcheck -x deploy/keycloak/setup-realm.sh test/e2e/keycloak.sh
+exit=0
+$ go test -count=1 -tags integration -v ./test/integration/
+--- PASS: TestLookupValueIsLabeled (0.26s)
+--- PASS: TestUnknownUserGetsDefault (0.26s)
+--- PASS: TestUnrelatedNamespaceIsNotLabeled (5.00s)
+--- PASS: TestVAPDeniesProjectChangeByOtherUser (0.26s)
+--- PASS: TestVAPAllowsOtherLabelChanges (0.26s)
+--- PASS: TestMissingLabelCreateWarns (0.00s)
+--- PASS: TestForgedAnnotationGetsDefault (0.26s)
+--- PASS: TestVAPDeniesCreateWithPresetProject (0.00s)
+--- PASS: TestVAPDeniesProjectAfterSelectorStrip (0.26s)
+--- PASS: TestIdentityFieldsChangeWarns (0.00s)
+ok  	github.com/dmc5179/project-labeler/test/integration	10.893s
+exit=0
+$ bash test/e2e/keycloak.sh (summary)
+--- PASS: TestKeycloakE2E (0.13s)
+    --- PASS: TestKeycloakE2E/bob_returns_configured_attribute_value (0.08s)
+    --- PASS: TestKeycloakE2E/BOB_matches_case-insensitively (0.01s)
+    --- PASS: TestKeycloakE2E/carol_without_attribute_returns_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/dave_missing_user_returns_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/wrong_client_secret_is_not_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/service_account_cannot_list_clients_(403) (0.02s)
+ok  	github.com/dmc5179/project-labeler/test/e2e	0.138s
+--- PASS: TestKeycloakE2E (0.06s)
+    --- PASS: TestKeycloakE2E/bob_returns_configured_attribute_value (0.02s)
+    --- PASS: TestKeycloakE2E/BOB_matches_case-insensitively (0.01s)
+    --- PASS: TestKeycloakE2E/carol_without_attribute_returns_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/dave_missing_user_returns_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/wrong_client_secret_is_not_ErrNotFound (0.00s)
+    --- PASS: TestKeycloakE2E/service_account_cannot_list_clients_(403) (0.01s)
+ok  	github.com/dmc5179/project-labeler/test/e2e	0.059s
+==> client secret unchanged across runs (no rotation)
+==> e2e OK

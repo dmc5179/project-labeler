@@ -1,0 +1,58 @@
+---
+# Defence in depth for the controller's inputs: the Dev Spaces selector label
+# (app.kubernetes.io/component) and the username annotation
+# (che.eclipse.org/username) on Dev Spaces namespaces should be set only by
+# Dev Spaces itself (or a break-glass admin), never by the namespace's user.
+# The controller's own namespace-name check (--namespace-template) already
+# stops a forged annotation from borrowing another user's value; this policy
+# also stops users from adding, removing or changing those fields.
+#
+# ASSUMPTIONS (verify on a cluster before switching to Deny):
+# - Dev Spaces creates and annotates user namespaces with a ServiceAccount in
+#   the openshift-devspaces namespace (the default install namespace). Check
+#   the audit log, or run with Warn and watch for warnings during a first login.
+# - Admins pre-provisioning namespaces are in the group project-labeler-admins.
+#
+# Starts as Warn + Audit: it never blocks anything until promoted to Deny.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-labeler-identity-fields
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+    # For UPDATE, objectSelector matches if either the old or the new object
+    # matches, so adding and removing the label are both caught.
+    objectSelector:
+      matchLabels:
+        app.kubernetes.io/component: workspaces-namespace
+  matchConditions:
+    - name: not-devspaces-or-break-glass
+      expression: >-
+        !request.userInfo.username.startsWith('system:serviceaccount:openshift-devspaces:') &&
+        !('project-labeler-admins' in request.userInfo.groups)
+  validations:
+    - expression: request.operation != 'CREATE'
+      message: "Only Dev Spaces may create Dev Spaces user namespaces."
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'CREATE' || (
+        oldObject.metadata.?labels[?'app.kubernetes.io/component'].orValue('') ==
+        object.metadata.?labels[?'app.kubernetes.io/component'].orValue('') &&
+        oldObject.metadata.?annotations[?'che.eclipse.org/username'].orValue('') ==
+        object.metadata.?annotations[?'che.eclipse.org/username'].orValue(''))
+      message: "The Dev Spaces selector label and username annotation are managed by Dev Spaces."
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-labeler-identity-fields
+spec:
+  policyName: project-labeler-identity-fields
+  validationActions: ["Warn", "Audit"]

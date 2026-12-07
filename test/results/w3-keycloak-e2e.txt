@@ -1,0 +1,89 @@
+==> Pulling quay.io/keycloak/keycloak:26.8.2
+==> Starting Keycloak on a random localhost port
+    container project-labeler-keycloak-e2e, 0.0.0.0:44073 -> 8080/tcp
+==> Waiting up to 180s for http://127.0.0.1:44073/realms/master
+    Keycloak is ready
+==> setup-realm.sh (first run)
+==> Admin login to master realm as 'admin'
+==> Creating realm 'e2e'
+==> Ensuring attribute 'project' in the realm user profile (admin-only view/edit)
+    attribute 'project' declared (view/edit: admin only)
+==> Ensuring confidential client 'project-labeler' (service accounts only)
+    client created
+==> Assigning 'kc-admin-api' default client scope to 'project-labeler'
+    kc-admin-api assigned as default scope
+==> Writing client secret to ./test/e2e/.work/client-secret (not printed)
+==> Assigning realm-management/view-users (and only that) to the service account
+    view-users assigned
+==> User 'bob' created with project='PROJECT-42'
+==> User 'carol' created without attribute 'project'
+==> Done. Realm 'e2e' is ready for project-labeler.
+==> Go e2e test (run 1)
+=== RUN   TestKeycloakE2E
+=== RUN   TestKeycloakE2E/bob_returns_configured_attribute_value
+=== RUN   TestKeycloakE2E/BOB_matches_case-insensitively
+=== RUN   TestKeycloakE2E/carol_without_attribute_returns_ErrNotFound
+=== RUN   TestKeycloakE2E/dave_missing_user_returns_ErrNotFound
+=== RUN   TestKeycloakE2E/wrong_client_secret_is_not_ErrNotFound
+=== RUN   TestKeycloakE2E/service_account_cannot_list_clients_(403)
+--- PASS: TestKeycloakE2E (0.13s)
+    --- PASS: TestKeycloakE2E/bob_returns_configured_attribute_value (0.07s)
+    --- PASS: TestKeycloakE2E/BOB_matches_case-insensitively (0.01s)
+    --- PASS: TestKeycloakE2E/carol_without_attribute_returns_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/dave_missing_user_returns_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/wrong_client_secret_is_not_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/service_account_cannot_list_clients_(403) (0.02s)
+PASS
+ok  	github.com/dmc5179/project-labeler/test/e2e	0.132s
+==> setup-realm.sh (second run: idempotency)
+==> Admin login to master realm as 'admin'
+==> Realm 'e2e' exists
+==> Ensuring attribute 'project' in the realm user profile (admin-only view/edit)
+    attribute 'project' already declared
+==> Ensuring confidential client 'project-labeler' (service accounts only)
+    client already present; flags enforced
+==> Assigning 'kc-admin-api' default client scope to 'project-labeler'
+    kc-admin-api assigned as default scope
+==> Writing client secret to ./test/e2e/.work/client-secret (not printed)
+==> Assigning realm-management/view-users (and only that) to the service account
+    view-users already assigned
+==> User 'bob' already exists; project set to 'PROJECT-42'
+==> User 'carol' already exists; attributes left untouched (empty VALUE)
+==> Done. Realm 'e2e' is ready for project-labeler.
+==> Go e2e test (run 2, after idempotent re-setup)
+=== RUN   TestKeycloakE2E
+=== RUN   TestKeycloakE2E/bob_returns_configured_attribute_value
+=== RUN   TestKeycloakE2E/BOB_matches_case-insensitively
+=== RUN   TestKeycloakE2E/carol_without_attribute_returns_ErrNotFound
+=== RUN   TestKeycloakE2E/dave_missing_user_returns_ErrNotFound
+=== RUN   TestKeycloakE2E/wrong_client_secret_is_not_ErrNotFound
+=== RUN   TestKeycloakE2E/service_account_cannot_list_clients_(403)
+--- PASS: TestKeycloakE2E (0.06s)
+    --- PASS: TestKeycloakE2E/bob_returns_configured_attribute_value (0.02s)
+    --- PASS: TestKeycloakE2E/BOB_matches_case-insensitively (0.01s)
+    --- PASS: TestKeycloakE2E/carol_without_attribute_returns_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/dave_missing_user_returns_ErrNotFound (0.01s)
+    --- PASS: TestKeycloakE2E/wrong_client_secret_is_not_ErrNotFound (0.00s)
+    --- PASS: TestKeycloakE2E/service_account_cannot_list_clients_(403) (0.01s)
+PASS
+ok  	github.com/dmc5179/project-labeler/test/e2e	0.066s
+==> client secret unchanged across runs (no rotation)
+==> e2e OK
+
+=== go vet ./... ===
+go vet: OK
+=== go test ./... (no e2e tag) ===
+?   	github.com/dmc5179/project-labeler/cmd	[no test files]
+ok  	github.com/dmc5179/project-labeler/internal/controller	(cached)
+ok  	github.com/dmc5179/project-labeler/internal/labelvalue	(cached)
+ok  	github.com/dmc5179/project-labeler/internal/lookup	(cached)
+=== shellcheck ===
+shellcheck setup-realm.sh: OK
+shellcheck keycloak.sh: OK
+=== leftover podman containers ===
+0
+none (container removed by trap)
+=== secret file mode ===
+600 test/e2e/.work/client-secret
+=== secret leak check against results file ===
+OK: no client secret in results

@@ -1,0 +1,140 @@
+package integration
+
+// TEMPORARY adversarial-review PoC (w5b). Deleted after the review; a copy is
+// kept in test/results/w5b-poc/. Probes admission behaviour of the two VAPs
+// in deploy/base on the envtest apiserver (1.35):
+//   1. identity-fields objectSelector: does an UPDATE that REMOVES the selector
+//      label get caught (old-or-new matching) or escape (new-object matching)?
+//   2. vap-protect-label: is the project-labeler-admins exemption reachable
+//      via Impersonate-Group?
+//   3. vap-protect-label vs server-side apply (create and update).
+//   4. vap-protect-label vs full PUT (update) replace.
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	corev1apply "k8s.io/client-go/applyconfigurations/core/v1"
+)
+
+// Register PoC identities in the suite's fake lookup (the fixture map lives in
+// integration_test.go; this avoids modifying that file).
+func init() {
+	intLookup.users["pocuser"] = "Team A"
+	intLookup.users["pocssa"] = "Team A"
+}
+
+// 1. objectSelector old-vs-new semantics for the identity-fields policy.
+func TestPocIdentityFieldsSelectorStrip(t *testing.T) {
+	const name = "poc-strip-devspaces"
+	createNamespace(t, name,
+		map[string]string{selectorKey: selectorValue},
+		map[string]string{usernameAnnotation: "pocuser"})
+
+	stripCapture := &warningCapture{}
+	stripCS, err := warningClient(stripCapture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strip := fmt.Sprintf(`{"metadata":{"labels":{"%s":null}}}`, selectorKey)
+	if _, err := stripCS.CoreV1().Namespaces().Patch(ctx, name, types.MergePatchType, []byte(strip), metav1.PatchOptions{}); err != nil {
+		t.Fatalf("strip patch must succeed (policy is Warn): %v", err)
+	}
+	caughtStrip := stripCapture.contains("managed by Dev Spaces")
+
+	addCapture := &warningCapture{}
+	addCS, err := warningClient(addCapture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := fmt.Sprintf(`{"metadata":{"labels":{"%s":"%s"}}}`, selectorKey, selectorValue)
+	if _, err := addCS.CoreV1().Namespaces().Patch(ctx, name, types.MergePatchType, []byte(add), metav1.PatchOptions{}); err != nil {
+		t.Fatalf("re-add patch must succeed (Warn): %v", err)
+	}
+	caughtAdd := addCapture.contains("managed by Dev Spaces")
+
+	if !caughtAdd {
+		t.Fatal("re-adding the selector label must be caught (new-object matching)")
+	}
+	if caughtStrip {
+		t.Log("RESULT: objectSelector matched the OLD object too -> strip update IS caught")
+	} else {
+		t.Log("RESULT: objectSelector matched the NEW object only -> an UPDATE that strips the selector label ESCAPES the identity-fields policy entirely")
+	}
+}
+
+// 2. Impersonate-Group exemption bypass.
+func TestPocImpersonatedGroupExemption(t *testing.T) {
+	const name = "pocuser-devspaces"
+	createNamespace(t, name,
+		map[string]string{selectorKey: selectorValue},
+		map[string]string{usernameAnnotation: "pocuser"})
+	waitForProjectLabel(t, name, "team-a")
+
+	// Same identity, without the group: denied.
+	plain := impersonatedClient(t, "mallory")
+	patch := `{"metadata":{"labels":{"project":"evil"}}}`
+	if _, err := plain.CoreV1().Namespaces().Patch(ctx, name, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err == nil {
+		t.Fatal("patch without the group must be denied")
+	}
+
+	// Same identity + Impersonate-Group: project-labeler-admins -> allowed.
+	spoofed := impersonatedClient(t, "mallory", "project-labeler-admins")
+	if _, err := spoofed.CoreV1().Namespaces().Patch(ctx, name, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+		t.Fatalf("bypass failed (good): %v", err)
+	}
+	t.Log("PROVEN: Impersonate-Group project-labeler-admins bypasses the project-label VAP")
+
+	// leave state clean
+	_, _ = spoofed.CoreV1().Namespaces().Patch(ctx, name, types.MergePatchType,
+		[]byte(`{"metadata":{"labels":{"project":"team-a"}}}`), metav1.PatchOptions{})
+}
+
+// 3+4. SSA create/update and full-PUT coverage of the project-label VAP.
+func TestPocSSAAndPUT(t *testing.T) {
+	const name = "pocssa-devspaces"
+	createNamespace(t, name,
+		map[string]string{selectorKey: selectorValue},
+		map[string]string{usernameAnnotation: "pocssa"})
+	waitForProjectLabel(t, name, "team-a")
+
+	// SSA create of a new namespace with a preset project label, as an admin
+	// (admins are NOT exempt from the policy; proves the CEL handles
+	// oldObject=null without erroring into a blanket deny or a bypass).
+	createName := fmt.Sprintf("poc-ssa-create-%d", time.Now().UnixNano())
+	_, err := adminCS.CoreV1().Namespaces().Apply(ctx,
+		corev1apply.Namespace(createName).WithLabels(map[string]string{"project": "evil"}),
+		metav1.ApplyOptions{FieldManager: "w5b-poc", Force: false})
+	t.Logf("SSA CREATE (admin) with preset project: denied=%v err=%v", denied(err), err)
+
+	// SSA create WITHOUT the label must be allowed (CEL ternary on CREATE ok).
+	_, err = adminCS.CoreV1().Namespaces().Apply(ctx,
+		corev1apply.Namespace(createName+"-ok"),
+		metav1.ApplyOptions{FieldManager: "w5b-poc", Force: false})
+	t.Logf("SSA CREATE (admin) without project: allowed=%v err=%v", err == nil, err)
+
+	// SSA update of the project label on the existing namespace (force: take
+	// ownership from the controller's field manager so admission is reached).
+	mallory := impersonatedClient(t, "mallory")
+	_, err = mallory.CoreV1().Namespaces().Apply(ctx,
+		corev1apply.Namespace(name).WithLabels(map[string]string{"project": "evil"}),
+		metav1.ApplyOptions{FieldManager: "w5b-poc", Force: true})
+	t.Logf("SSA UPDATE of project (force): denied=%v err=%v", denied(err), err)
+
+	// Full PUT (update) replacing the whole object with a different project.
+	ns, err := adminCS.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns.Labels["project"] = "evil"
+	_, err = mallory.CoreV1().Namespaces().Update(ctx, ns, metav1.UpdateOptions{})
+	t.Logf("PUT replace changing project: denied=%v err=%v", denied(err), err)
+}
+
+func denied(err error) bool {
+	return err != nil && strings.Contains(err.Error(), managedByMsg)
+}

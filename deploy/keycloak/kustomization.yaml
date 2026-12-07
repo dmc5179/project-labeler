@@ -1,0 +1,26 @@
+---
+# Overlay: switch from project=unknown to the Keycloak attribute lookup.
+# Before applying, create the Secret (never commit it):
+#   oc -n project-labeler create secret generic project-labeler-keycloak \
+#     --from-literal=KEYCLOAK_CLIENT_SECRET=<client secret>
+# and edit keycloak-config.yaml for your Keycloak URL, realm and username prefix.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  - keycloak-config.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: project-labeler
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/args/0
+        value: --lookup=keycloak
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom
+        value:
+          - configMapRef:
+              name: project-labeler-keycloak
+          - secretRef:
+              name: project-labeler-keycloak

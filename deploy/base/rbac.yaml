@@ -1,0 +1,63 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: project-labeler
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: project-labeler
+  namespace: project-labeler
+---
+# Cluster-wide: read and label namespaces. The controller only caches and acts
+# on namespaces matching its selector, but RBAC cannot be narrowed by label.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: project-labeler
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: project-labeler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: project-labeler
+subjects:
+  - kind: ServiceAccount
+    name: project-labeler
+    namespace: project-labeler
+---
+# Leader election lease and its events, in the controller's own namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: project-labeler-leader-election
+  namespace: project-labeler
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: project-labeler-leader-election
+  namespace: project-labeler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: project-labeler-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: project-labeler
+    namespace: project-labeler

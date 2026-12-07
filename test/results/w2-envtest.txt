@@ -1,0 +1,33 @@
+=== w2-envtest verification (2026-12-03T23:33:30Z) ===
+
+$ yamllint -d "{extends: default, rules: {line-length: disable}}" deploy/
+yamllint: OK
+
+$ go vet ./...
+go vet: OK
+
+$ go vet -tags integration ./test/integration/
+go vet (integration tag): OK
+
+$ go test ./...
+?   	github.com/dmc5179/project-labeler/cmd	[no test files]
+ok  	github.com/dmc5179/project-labeler/internal/controller	(cached)
+ok  	github.com/dmc5179/project-labeler/internal/labelvalue	(cached)
+ok  	github.com/dmc5179/project-labeler/internal/lookup	(cached)
+
+$ timeout 900 ./hack/envtest.sh
+KUBEBUILDER_ASSETS=./bin/k8s/1.35.0-linux-amd64
+=== RUN   TestLookupValueIsLabeled
+--- PASS: TestLookupValueIsLabeled (0.25s)
+=== RUN   TestUnknownUserGetsDefault
+--- PASS: TestUnknownUserGetsDefault (0.25s)
+=== RUN   TestUnrelatedNamespaceIsNotLabeled
+--- PASS: TestUnrelatedNamespaceIsNotLabeled (5.00s)
+=== RUN   TestVAPDeniesProjectChangeByOtherUser
+--- PASS: TestVAPDeniesProjectChangeByOtherUser (0.26s)
+=== RUN   TestVAPAllowsOtherLabelChanges
+--- PASS: TestVAPAllowsOtherLabelChanges (0.26s)
+=== RUN   TestMissingLabelCreateWarns
+--- PASS: TestMissingLabelCreateWarns (0.00s)
+PASS
+ok  	github.com/dmc5179/project-labeler/test/integration	(cached)

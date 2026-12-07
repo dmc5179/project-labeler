@@ -1,0 +1,50 @@
+---
+# Guardrail: only the controller may add, change or remove the project label,
+# on ANY namespace, at create or update time. The label drives per-project
+# access decisions, so it is protected cluster-wide, not only on Dev Spaces
+# namespaces: an objectSelector on the Dev Spaces label could be sidestepped by
+# removing that label first and then setting project, or by creating a
+# namespace with project already set.
+#
+# Break-glass: members of the group project-labeler-admins are exempt.
+# ASSUMPTION (verify on a cluster): with direct external OIDC the group name
+# arrives exactly like this (no claimMappings.groups prefix). Adjust if the
+# cluster prefixes group names.
+#
+# Before switching this binding to Deny on a cluster, check that nothing else
+# (GitOps, other operators) already manages a label named "project":
+#   oc get ns -l project -o name
+#
+# ValidatingAdmissionPolicy is GA in Kubernetes (admissionregistration.k8s.io/v1);
+# it validates only and never mutates.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-label-owned-by-controller
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: not-controller-or-break-glass
+      expression: >-
+        request.userInfo.username != 'system:serviceaccount:project-labeler:project-labeler' &&
+        !('project-labeler-admins' in request.userInfo.groups)
+  validations:
+    - expression: >-
+        (request.operation == 'CREATE' ? '' : oldObject.metadata.?labels[?'project'].orValue('')) ==
+        object.metadata.?labels[?'project'].orValue('')
+      message: "The project label on namespaces is managed by project-labeler."
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-label-owned-by-controller
+spec:
+  policyName: project-label-owned-by-controller
+  validationActions: ["Deny"]

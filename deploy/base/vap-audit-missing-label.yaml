@@ -1,0 +1,33 @@
+---
+# Audit-only companion to project-label-owned-by-controller: warns (response
+# warning header) and records in the audit log whenever a Dev Spaces user
+# namespace is created or updated without a project label. It never denies, so
+# namespaces are not blocked while the controller has not labelled them yet
+# (yet). Tighten validationActions to ["Deny"] only once the rollout is proven.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-label-missing
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+    objectSelector:
+      matchLabels:
+        app.kubernetes.io/component: workspaces-namespace
+  validations:
+    - expression: >-
+        object.metadata.?labels[?'project'].orValue('') != ''
+      message: "Dev Spaces namespace has no project label yet"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-label-missing
+spec:
+  policyName: project-label-missing
+  validationActions: ["Warn", "Audit"]

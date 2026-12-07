@@ -1,0 +1,107 @@
+$ timeout 600 ~/go/bin/golangci-lint run ./...
+0 issues.
+exit=0
+
+$ go vet ./... && go test ./...
+?   	github.com/dmc5179/project-labeler/cmd	[no test files]
+ok  	github.com/dmc5179/project-labeler/internal/controller	(cached)
+ok  	github.com/dmc5179/project-labeler/internal/labelvalue	(cached)
+ok  	github.com/dmc5179/project-labeler/internal/lookup	(cached)
+exit=0
+
+$ timeout 1200 podman build -t localhost/project-labeler:dev -f Containerfile .
+[1/2] STEP 1/7: FROM registry.access.redhat.com/ubi9/go-toolset:1.27 AS build
+[1/2] STEP 2/7: WORKDIR /opt/app-root/src
+--> Using cache 5158fae89b9747bbd172f197ec9e189293fe465b459958bd8dc56ea55637cdab
+--> 5158fae89b97
+[1/2] STEP 3/7: COPY --chown=1001:0 go.mod go.sum ./
+--> Using cache 208737c2513d3054e8030ef20d94b37164852312cb42884dc9270d54b4954899
+--> 208737c2513d
+[1/2] STEP 4/7: RUN go mod download
+--> Using cache c2f47a3b99e67f0ef5e3178172941c1cd51d33f0d2bfa1922bfcb34f006ddfe8
+--> c2f47a3b99e6
+[1/2] STEP 5/7: COPY --chown=1001:0 cmd/ cmd/
+--> Using cache de76701127c90c50812958e02f0e6bb0e5803230c6a5fe7e4cd8e57a4df8313a
+--> de76701127c9
+[1/2] STEP 6/7: COPY --chown=1001:0 internal/ internal/
+--> Using cache aaac5a0ce8facf14525700ad03c9f05d3b1cb30143d30634e822d38edf12181e
+--> aaac5a0ce8fa
+[1/2] STEP 7/7: RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/project-labeler ./cmd
+--> Using cache 808103f64cf15838f76ff2070d3bc86d24a8b24fd5555cb60dcd043cf5b069d8
+--> 808103f64cf1
+[2/2] STEP 1/4: FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
+[2/2] STEP 2/4: COPY --from=build /tmp/project-labeler /usr/local/bin/project-labeler
+--> Using cache cd0840b8ed92a6089cacd4e42d00f6f109a5f985747543e9bd48fc528319fce3
+--> cd0840b8ed92
+[2/2] STEP 3/4: USER 65532
+--> Using cache c0ae69abd68beac44f00ee95a1dae692a0d72992410b500891d7d61077788c43
+--> c0ae69abd68b
+[2/2] STEP 4/4: ENTRYPOINT ["/usr/local/bin/project-labeler"]
+--> Using cache 100cbe0561def7f05fb3383283622b495fdaced3ea30dc3304267522402330d6
+[2/2] COMMIT localhost/project-labeler:dev
+--> 100cbe0561de
+Successfully tagged localhost/project-labeler:dev
+100cbe0561def7f05fb3383283622b495fdaced3ea30dc3304267522402330d6
+exit=0
+
+$ podman run --rm localhost/project-labeler:dev --help
+Usage of /usr/local/bin/project-labeler:
+  -default-value string
+    	Label value when no attribute is found. (default "unknown")
+  -dry-run
+    	Log intended label changes without patching.
+  -health-probe-bind-address string
+    	Health probe address. (default ":8081")
+  -keycloak-attribute string
+    	Keycloak user attribute holding the label value. (default "project")
+  -keycloak-ca-file string
+    	Optional PEM CA bundle for Keycloak TLS.
+  -keycloak-client-id string
+    	Confidential client with the view-users role.
+  -keycloak-match-field string
+    	Keycloak field matched to the OpenShift username: username or email. (default "username")
+  -keycloak-realm string
+    	Keycloak realm used by the cluster's external OIDC.
+  -keycloak-url string
+    	Keycloak base URL, e.g. https://keycloak.example.com.
+  -kubeconfig string
+    	Paths to a kubeconfig. Only required if out-of-cluster.
+  -label-key string
+    	Label key to set on matching namespaces. (default "project")
+  -leader-elect
+    	Enable leader election (required for more than one replica). (default true)
+  -leader-election-namespace string
+    	Namespace for the leader election lease (defaults to the pod namespace in-cluster).
+  -lookup string
+    	Lookup mode: static (always default) or keycloak. (default "static")
+  -metrics-bind-address string
+    	Metrics endpoint address (0 disables). (default ":8080")
+  -namespace-selector string
+    	Label selector for Dev Spaces user namespaces. (default "app.kubernetes.io/component=workspaces-namespace")
+  -resync-period duration
+    	Full re-check of all namespaces (catches missed events and attribute changes). (default 10m0s)
+  -retry-after duration
+    	Re-check interval for namespaces that received a fallback value. (default 1m0s)
+  -source-annotation string
+    	Annotation recording where the label value came from. (default "project-labeler/source")
+  -username-annotation string
+    	Namespace annotation holding the OpenShift username. (default "che.eclipse.org/username")
+  -username-prefix string
+    	Prefix stripped from the username before lookup (the external OIDC claimMappings.username prefix).
+  -workers int
+    	Concurrent reconciles (parallel lookups). (default 2)
+  -zap-devel
+    	Development Mode defaults(encoder=consoleEncoder,logLevel=Debug,stackTraceLevel=Warn). Production Mode defaults(encoder=jsonEncoder,logLevel=Info,stackTraceLevel=Error)
+  -zap-encoder value
+    	Zap log encoding (one of 'json' or 'console')
+  -zap-log-level value
+    	Zap Level to configure the verbosity of logging. Can be one of 'debug', 'info', 'error', 'panic' or any integer value > 0 which corresponds to custom debug levels of increasing verbosity
+  -zap-stacktrace-level value
+    	Zap Level at and above which stacktraces are captured (one of 'info', 'error', 'panic').
+  -zap-time-encoding value
+    	Zap time encoding (one of 'epoch', 'millis', 'nano', 'iso8601', 'rfc3339' or 'rfc3339nano'). Defaults to 'epoch'.
+exit=0
+
+$ podman run --rm --entrypoint id localhost/project-labeler:dev -u
+65532
+exit=0
