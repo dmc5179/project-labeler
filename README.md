@@ -66,6 +66,19 @@ A further hardening idea that needs the cluster first: compare the server-set
 | `vap-protect-identity-fields.yaml` | Creating Dev Spaces namespaces, or changing their selector label or username annotation, except by `system:serviceaccount:openshift-devspaces:*` or group `project-labeler-admins` | Warn + Audit until the Dev Spaces identity is verified |
 | `vap-audit-missing-label.yaml` | Dev Spaces namespace without `project` | Warn + Audit |
 
+## Why a controller (and not an admission webhook or policy)
+
+- **MutatingAdmissionPolicy** is Technology Preview in OpenShift 4.22. It's enabled only through the
+  `TechPreviewNoUpgrade` feature set, which can't be undone and blocks minor upgrades.
+- **ValidatingAdmissionPolicy** can't mutate, so it can only guard the label (see Guardrails).
+- **A mutating webhook** adds a moving part to the API request path. Namespace labelling isn't
+  latency-critical, so reacting to watch events is enough, and the controller uses only GA APIs.
+- **Where the attribute comes from:** with external OIDC on OpenShift 4.22 there are no User or Group
+  objects on the cluster to read. The controller reads the attribute from the Keycloak Admin REST
+  API instead. It gets a client-credentials token for a dedicated confidential client whose service
+  account has only the realm-management `view-users` role. The client secret is read only from the
+  environment, never from a flag (`cmd/main.go`).
+
 ## Layout
 
 ```
