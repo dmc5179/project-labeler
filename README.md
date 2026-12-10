@@ -112,7 +112,7 @@ Containerfile                        UBI 9 go-toolset 1.27 build, ubi-minimal ru
 
 ## Build and deploy
 
-`deploy/base/deployment.yaml` uses the public image `quay.io/danclark/project-labeler:0.1.0`, pinned
+`deploy/base/deployment.yaml` uses the public image `quay.io/danclark/project-labeler:0.1.1`, pinned
 by digest. To build your own (for example for a disconnected cluster's registry):
 
 ```bash
