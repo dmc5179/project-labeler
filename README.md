@@ -115,8 +115,11 @@ Use `--dry-run` first to log intended changes without patching.
    - Service accounts roles: On
    - Standard flow: Off
    - Client scopes: add the built-in `kc-admin-api` scope as a **Default** scope.
-     Keycloak 26.8.2+ rejects every Admin REST API call whose token lacks it (audience
-     check per RFC 9700); on older versions this scope does not exist.
+     Red Hat build of Keycloak 26.6.8+ and upstream Keycloak 26.8.2+ reject every Admin REST API
+     call whose token lacks it (audience check per RFC 9700): the controller logs
+     `keycloak user search: HTTP 401` and keeps `project=unknown`. The upgrade adds the scope only
+     to `admin-cli` and `admin-console`, so existing custom clients need it added by hand
+     (Red Hat solution 7149921). Older versions don't have this scope.
 2. Under Service account roles, assign only `realm-management` → `view-users`.
 3. Make sure the `project` attribute is returned by the Admin API. On Keycloak 24+ with
    User Profile, declare `project` in the realm's user profile, or enable unmanaged attributes.
@@ -148,8 +151,9 @@ What it does:
 3. Creates (or updates in place) the confidential client `CLIENT_ID` with
    service accounts enabled and standard flow / direct access grants off, and
    assigns the built-in `kc-admin-api` client scope as a **default** scope —
-   required by the Admin REST API audience check in Keycloak 26.8.2+ (a no-op
-   on older versions, which do not have the scope).
+   required by the Admin REST API audience check in Red Hat build of Keycloak
+   26.6.8+ and upstream Keycloak 26.8.2+ (a no-op on older versions, which do
+   not have the scope).
 4. Assigns only the `realm-management` → `view-users` role to the client's
    service-account user, removing any other realm-management role.
 5. Writes the client secret to `SECRET_FILE` (mode 600; the secret is never

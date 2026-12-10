@@ -11,7 +11,7 @@
 #   3. creates or updates the confidential client CLIENT_ID
 #      (service accounts on, standard flow and direct access grants off) and
 #      assigns the built-in "kc-admin-api" default client scope (required by
-#      the Admin REST API audience check in Keycloak 26.8.2+; a no-op on
+#      the Admin REST API audience check in Red Hat build of Keycloak 26.6.8+ and Keycloak 26.8.2+; a no-op on
 #      older versions that lack the scope);
 #   4. assigns ONLY the realm-management "view-users" client role to the
 #      client's service-account user (extra roles are removed);
@@ -192,7 +192,7 @@ else
 fi
 
 # ------------------------------ 4b. kc-admin-api default client scope
-# Keycloak 26.8.2 enforces an Admin REST API audience check (RFC 9700): bearer
+# Red Hat build of Keycloak 26.6.8+ and Keycloak 26.8.2+ enforce an Admin REST API audience check (RFC 9700): bearer
 # tokens must carry the built-in kc-admin-api client scope, or every admin call
 # returns 401. Older Keycloaks have no such scope and need nothing.
 echo "==> Assigning 'kc-admin-api' default client scope to '${CLIENT_ID}'"
@@ -204,7 +204,7 @@ if [ -n "$KASCOPE_ID" ]; then
   [ "$status" = "204" ] || die "assigning kc-admin-api default client scope" "$status"
   echo "    kc-admin-api assigned as default scope"
 else
-  echo "    no kc-admin-api scope (Keycloak < 26.8.2): nothing to do"
+  echo "    no kc-admin-api scope (older Keycloak): nothing to do"
 fi
 
 # ------------------------------------------------ 5. secret -> SECRET_FILE
