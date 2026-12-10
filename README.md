@@ -251,3 +251,13 @@ Run 2026-12-09/10 on OpenShift 4.22, Dev Spaces 3.31, Red Hat build of Keycloak 
 - [x] Load: 100 namespaces labelled 0.18 s after creation finished (1,000 covered by envtest).
 - [x] Decided 2026-12-03: no restrictive NetworkPolicy for `project=unknown` namespaces.
 - [ ] Not tested: Keycloak outage longer than a few minutes, and a 1,000-namespace run on a real cluster.
+
+### Known follow-ups
+
+Not needed for the tested setup; listed so they aren't lost.
+
+- Test a Keycloak outage longer than a few minutes on a cluster (the 401 handling was tested: the
+  existing label is kept and lookups retry with backoff).
+- Run the 1,000-namespace load test on a real cluster (100 passed on a cluster; 1,000 passed in envtest).
+- Skip reconciles triggered by the controller's own label/annotation patch (an update-event predicate).
+  This roughly halves Keycloak lookups at startup; it's an optimisation, not a fix.
