@@ -1,0 +1,23 @@
+---
+# oc-mirror v2 ImageSetConfiguration for project-labeler v0.1.1 (air-gapped clusters).
+#
+# Mirrors the single runtime image, pinned by the same digest as
+# deploy/base/deployment.yaml, so the generated ImageDigestMirrorSet redirects
+# the Deployment's pull to your internal registry without editing it.
+# Keycloak is your own and is not mirrored here.
+#
+# Usage (see docs/air-gapped.md):
+#   oc-mirror -c imageset-config.yaml file://<dir> --v2                                         # connected host
+#   oc-mirror -c imageset-config.yaml --from file://<dir> docker://registry.example.internal --v2  # inside
+
+kind: ImageSetConfiguration
+apiVersion: mirror.openshift.io/v2alpha1
+
+mirror:
+  additionalImages:
+    # Runtime image (required).
+    - name: quay.io/danclark/project-labeler:0.1.1@sha256:503de71a5f82789050a7bbfcaad3150add949c1c4a3a5741fe35332525288ac6
+
+    # The Containerfile's base images (ubi9/go-toolset, ubi9/ubi-minimal) are not
+    # needed: build your own image on a connected host and mirror that instead
+    # (docs/air-gapped.md, "Your own build").

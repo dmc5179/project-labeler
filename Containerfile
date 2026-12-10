@@ -1,4 +1,4 @@
-# Build: podman build -t <registry>/project-labeler:0.1.0 .
+# Build: podman build -t <registry>/project-labeler:0.1.1 .
 FROM registry.access.redhat.com/ubi9/go-toolset:1.27 AS build
 WORKDIR /opt/app-root/src
 COPY --chown=1001:0 go.mod go.sum ./
