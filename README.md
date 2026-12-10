@@ -7,7 +7,7 @@ A watch-based controller that labels OpenShift Dev Spaces user namespaces with
 - **Next:** `--lookup=keycloak` reads a user attribute (default `project`) from the Keycloak
   realm behind the cluster's external OIDC.
 
-Status: **draft. Unit, envtest and local Keycloak e2e tested; not yet run on a cluster.** Not a Red Hat
+Status: **draft. Unit, envtest, local Keycloak e2e and one OpenShift 4.22 + Dev Spaces 3.31 cluster run (see "Cluster test results").** Not a Red Hat
 product feature. A Dev Spaces RFE for native namespace labels tracks the product-side request.
 
 ## How it works
@@ -217,9 +217,9 @@ and runs the e2e test (`go test -tags e2e ./test/e2e`) that exercises the real
 lookup code, including the least-privilege check (`view-users` must not be able
 to list clients).
 
-## Working assumption: the username format (not yet verified)
+## Username format (verified on a cluster)
 
-Until it can be checked on a cluster, assume the following:
+Verified on OpenShift 4.22 with Dev Spaces 3.31 and external OIDC (`test/results/p2-cluster-devspaces.md`):
 
 - `authentication.config/cluster` maps `claimMappings.username.claim: preferred_username` with
   `prefixPolicy: NoPrefix`.
@@ -227,33 +227,27 @@ Until it can be checked on a cluster, assume the following:
   For example Keycloak user `bob` gives `che.eclipse.org/username: bob`.
 - Therefore the defaults are `KEYCLOAK_MATCH_FIELD=username` and `USERNAME_PREFIX=""`.
 
-If the cluster turns out to use a prefix (for example `oidc:bob`) or the email claim, change those
-two settings only; no code change is needed.
+If your cluster uses a prefix (for example `oidc:bob`) or the email claim, change those two settings
+only; no code change is needed.
 
-## Open items to test on a cluster
+## Cluster test results
 
-- [ ] Verify the username assumption above:
-      `oc get ns -l app.kubernetes.io/component=workspaces-namespace -o jsonpath='{range .items[*]}{.metadata.annotations.che\.eclipse\.org/username}{"\n"}{end}'`
-      and compare with `oc whoami` for the same user.
-- [ ] Confirm Dev Spaces sets the selector label and username annotation when it creates the
-      namespace, or soon after. The controller handles both cases.
-- [ ] Confirm Dev Spaces never rewrites namespace labels in a way the VAP would deny.
-      If it does, logins break; test before using `Deny`.
-- [ ] Load test: 1,000 namespaces, resync every 10m, two workers, against Keycloak.
-- [ ] Verify the namespace template and normalisation: `oc get checluster -A -o jsonpath='{..defaultNamespace.template}'`,
-      and that no namespace gets source `name-mismatch` unexpectedly.
-- [ ] Verify which identity Dev Spaces uses to create and annotate user namespaces (audit log),
-      then promote `vap-protect-identity-fields.yaml` to `Deny`.
-- [ ] Verify whether Dev Spaces users can update their own Namespace object at all
-      (`oc auth can-i patch namespace/<ns> --as <user>`), including namespaces they self-provision
-      with `oc new-project` (`oc auth can-i patch namespace/<own-project> --as <user>`). The security
-      review rated the forged-annotation attack critical if they can.
-- [ ] Inspect `openshift.io/requester` on Dev Spaces namespaces: if it is the user, consider
-      requiring it to match the annotated username.
-- [ ] Before `Deny` on `vap-protect-label.yaml`: check nothing else manages a `project` label
-      (`oc get ns -l project`), and whether the `project-labeler-admins` group arrives with a prefix.
+Run 2026-12-09/10 on OpenShift 4.22, Dev Spaces 3.31, Red Hat build of Keycloak 26.6; details in
+`test/results/p2-cluster-devspaces.md` (earlier read-only checks: `test/results/p1-cluster-readonly.md`).
+
+- [x] Username format: `preferred_username`, no prefix (see above).
+- [x] Dev Spaces creates `<user>-devspaces` at the user's first dashboard login, adds the selector labels
+      within a second, and the username annotation in a later full UPDATE. The controller waits for it
+      (`--username-grace-period`).
+- [x] Dev Spaces and both policies on `Deny`: first login works with v0.1.1 (no denials). v0.1.0 hit the
+      first-login race described above.
+- [x] Namespace template `<username>-devspaces` and normalisation (`"Research & Dev"` → `research-dev`).
+- [x] Identity that writes Dev Spaces namespaces: `system:serviceaccount:openshift-devspaces:che` (and the
+      operator SA for other updates). `vap-protect-identity-fields.yaml` tested on `Deny`; the repo ships it
+      as Warn + Audit so you can confirm your own install first.
+- [x] Dev Spaces users can't patch or update their Namespace or Project, or create projects.
+- [x] `openshift.io/requester` is the che service account, not the user.
+- [x] No other `project` labels before the test; the `project-labeler-admins` group arrives unprefixed.
+- [x] Load: 100 namespaces labelled 0.18 s after creation finished (1,000 covered by envtest).
 - [x] Decided 2026-12-03: no restrictive NetworkPolicy for `project=unknown` namespaces.
-- [~] Partial run 2026-12-05 on an OCP 4.22 demo cluster (no Dev Spaces), `test/results/p1-cluster-readonly.md`:
-      username claim `preferred_username`/NoPrefix and groups unprefixed (matches the defaults); no namespace
-      has a `project` label; OIDC users cannot self-provision or patch Namespaces, and the Project API rejects
-      label/annotation changes. Repeat on the target cluster; the Dev Spaces items above stay open.
+- [ ] Not tested: Keycloak outage longer than a few minutes, and a 1,000-namespace run on a real cluster.
