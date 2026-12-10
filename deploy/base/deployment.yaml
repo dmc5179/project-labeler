@@ -23,7 +23,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: manager
-          image: quay.io/example/project-labeler:0.1.0  # replace with your internal registry image
+          image: quay.io/danclark/project-labeler:0.1.0@sha256:b046c6c2a6f4d707d7633d2a749c7b861ca699769e684b7b69255b2eb9db4f3f  # public build of v0.1.0; mirror it for disconnected clusters
           args:
             - --lookup=static          # every Dev Spaces namespace gets project=unknown
             - --label-key=project

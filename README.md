@@ -93,10 +93,13 @@ Containerfile                        UBI 9 go-toolset 1.27 build, ubi-minimal ru
 
 ## Build and deploy
 
+`deploy/base/deployment.yaml` uses the public image `quay.io/danclark/project-labeler:0.1.0`, pinned
+by digest. To build your own (for example for a disconnected cluster's registry):
+
 ```bash
 go test ./...
 podman build -t <registry>/project-labeler:0.1.0 . && podman push <registry>/project-labeler:0.1.0
-# set the image in deploy/base/deployment.yaml, then:
+# optional: set your image in deploy/base/deployment.yaml, then:
 oc apply -k deploy/base          # project=unknown mode
 # later:
 oc -n project-labeler create secret generic project-labeler-keycloak --from-literal=KEYCLOAK_CLIENT_SECRET=<secret>
