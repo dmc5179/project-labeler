@@ -30,7 +30,8 @@ merge patch: labels.project=<normalized value>, annotations.project-labeler/sour
 | Value not usable as a label (for example only symbols) | `project=unknown`; source `invalid-value` |
 | Namespace name is not `--namespace-template` rendered for the annotated user (for example a forged annotation) | `project=unknown`; source `name-mismatch`; no lookup |
 | Keycloak user disabled, or several users match (duplicate emails) | `project=unknown`; source `default` |
-| No username annotation yet | `project=unknown`; source `no-username`; re-checked after `--retry-after` |
+| No username annotation yet, namespace younger than `--username-grace-period` | No label yet; re-checked as soon as Dev Spaces adds the annotation (watch event), or when the grace period runs out |
+| No username annotation after `--username-grace-period` (default 30s) | `project=unknown`; source `no-username`; re-checked after `--retry-after` |
 | Keycloak unreachable, label already set | **Keeps the existing value**; retried with backoff |
 | Keycloak unreachable, no label yet | `project=unknown`; source `lookup-degraded`; retried with backoff |
 | Attribute changed in Keycloak | Updated at the next full re-check (`--resync-period`, default 10m) |
@@ -62,9 +63,27 @@ A further hardening idea that needs the cluster first: compare the server-set
 
 | Policy | Scope | Mode |
 |---|---|---|
-| `vap-protect-label.yaml` | Adding, changing or removing `project` on **any** namespace, at create or update, except by the controller SA or group `project-labeler-admins` | Deny |
-| `vap-protect-identity-fields.yaml` | Creating Dev Spaces namespaces, or changing their selector label or username annotation, except by `system:serviceaccount:openshift-devspaces:*` or group `project-labeler-admins` | Warn + Audit until the Dev Spaces identity is verified |
+| `vap-protect-label.yaml` | Adding, changing or removing `project` on **any** namespace, at create or update, except by the controller SA, the two exact Dev Spaces identities on update only (see the first-login race below), or group `project-labeler-admins` | Deny |
+| `vap-protect-identity-fields.yaml` | Creating Dev Spaces namespaces, or changing their selector label or username annotation, except by `system:serviceaccount:openshift-devspaces:*`, the operator SA `system:serviceaccount:openshift-operators:devspaces-operator`, or group `project-labeler-admins` | Warn + Audit until the Dev Spaces identity is verified |
 | `vap-audit-missing-label.yaml` | Dev Spaces namespace without `project` | Warn + Audit |
+
+**Dev Spaces first-login race:** seconds after creating a user namespace, Dev Spaces (che) adds the
+`che.eclipse.org/username` annotation with a full UPDATE built from a copy read *before*
+project-labeler set the `project` label — a stale PUT that would silently drop the label. The label
+VAP therefore exempts exactly that UPDATE by the two identities observed writing the annotation: the
+`che` ServiceAccount in `openshift-devspaces` (the only one the audit log showed sending the stale
+PUT) and the operator's ServiceAccount — never by ServiceAccount name alone, since any user can
+create a ServiceAccount. CREATE is not exempt: che never needs to create a namespace with `project`
+already set. `--username-grace-period` (default 30s) keeps the controller from writing a
+`no-username` fallback label inside that window, and the watch event for the annotation then
+relabels the namespace at once.
+
+**Grace period trade-off:** during `--username-grace-period` a new Dev Spaces namespace has **no
+`project` label at all**. Anything consuming the label (NetworkPolicy, EgressIP, ...) must treat a
+missing label the same as `project=unknown` — that is the decided posture (no restrictive
+NetworkPolicy for `project=unknown`; see the open-items list). `vap-audit-missing-label` warnings
+during a namespace's first seconds are expected, not a fault. The wait is visible in metrics as
+`project_labeler_reconcile_total{outcome="waiting_for_username"}`.
 
 ## Why a controller (and not an admission webhook or policy)
 
@@ -107,6 +126,34 @@ oc apply -k deploy/keycloak
 ```
 
 Use `--dry-run` first to log intended changes without patching.
+
+**Dev Spaces operator in another namespace:** both VAPs pin the operator's ServiceAccount to
+`system:serviceaccount:openshift-operators:devspaces-operator`. If the operator is installed in a
+namespace other than `openshift-operators`, change that username in **both**
+`vap-protect-label.yaml` and `vap-protect-identity-fields.yaml` — otherwise the operator's stale
+first-login PUT is denied and new namespaces sit unlabelled until manual intervention. A kustomize
+overlay can patch both (here `<ns>` is the operator's namespace):
+
+```yaml
+# kustomization.yaml
+patches:
+  - target: { kind: ValidatingAdmissionPolicy, name: project-label-owned-by-controller }
+    patch: |-
+      - op: replace
+        path: /spec/matchConditions/1/expression
+        value: >-
+          !(request.operation == 'UPDATE' && (request.userInfo.username ==
+          'system:serviceaccount:openshift-devspaces:che' || request.userInfo.username ==
+          'system:serviceaccount:<ns>:devspaces-operator'))
+  - target: { kind: ValidatingAdmissionPolicy, name: project-labeler-identity-fields }
+    patch: |-
+      - op: replace
+        path: /spec/matchConditions/0/expression
+        value: >-
+          !request.userInfo.username.startsWith('system:serviceaccount:openshift-devspaces:') &&
+          request.userInfo.username != 'system:serviceaccount:<ns>:devspaces-operator' &&
+          !('project-labeler-admins' in request.userInfo.groups)
+```
 
 ## Keycloak setup (for `--lookup=keycloak`)
 

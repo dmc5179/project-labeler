@@ -45,6 +45,7 @@ func main() {
 		lookupMode     = flag.String("lookup", envOr("LOOKUP_MODE", "static"), "Lookup mode: static (always default) or keycloak.")
 		resync         = flag.Duration("resync-period", 10*time.Minute, "Full re-check of all namespaces (catches missed events and attribute changes).")
 		retryAfter     = flag.Duration("retry-after", time.Minute, "Re-check interval for namespaces that received a fallback value.")
+		gracePeriod    = flag.Duration("username-grace-period", 30*time.Second, "Wait this long after a namespace's creation for Dev Spaces to add the username annotation before applying the no-username default. During the wait the namespace has no project label (see README). Avoids the Dev Spaces first-login race. 0 disables the wait.")
 		workers        = flag.Int("workers", 2, "Concurrent reconciles (parallel lookups).")
 		dryRun         = flag.Bool("dry-run", false, "Log intended label changes without patching.")
 		metricsAddr    = flag.String("metrics-bind-address", ":8080", "Metrics endpoint address (0 disables).")
@@ -127,7 +128,8 @@ func main() {
 			UsernameAnnotation: *usernameAnnot, UsernamePrefix: *usernamePrefix,
 			NamespaceTemplate: *nsTemplate,
 			LabelKey:          *labelKey, DefaultValue: *defaultValue, SourceAnnotation: *sourceAnnot,
-			RetryAfter: *retryAfter, DryRun: *dryRun, MaxConcurrentReconciles: *workers,
+			RetryAfter: *retryAfter, UsernameGracePeriod: *gracePeriod,
+			DryRun: *dryRun, MaxConcurrentReconciles: *workers,
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up controller: %w", err)
 		}
@@ -139,7 +141,8 @@ func main() {
 		}
 
 		setupLog.Info("starting", "lookup", lk.Name(), "selector", sel.String(), "namespaceTemplate", *nsTemplate, "labelKey", *labelKey,
-			"default", *defaultValue, "resync", resync.String(), "dryRun", *dryRun)
+			"default", *defaultValue, "resync", resync.String(), "retryAfter", retryAfter.String(),
+			"usernameGracePeriod", gracePeriod.String(), "dryRun", *dryRun)
 		return mgr.Start(ctrl.SetupSignalHandler())
 	}(); err != nil {
 		setupLog.Error(err, "exiting")

@@ -17,6 +17,22 @@
 #
 # ValidatingAdmissionPolicy is GA in Kubernetes (admissionregistration.k8s.io/v1);
 # it validates only and never mutates.
+#
+# Dev Spaces first-login race: on first login, che adds the username annotation
+# to the new namespace with a full UPDATE (PUT) built from a copy read BEFORE
+# project-labeler sets the project label, so that PUT would silently drop
+# project. The audit log on a real cluster showed only the che ServiceAccount
+# below sending that stale PUT, so only it (plus the operator's ServiceAccount,
+# in case the operator rewrites namespaces) is exempt, and for UPDATE only:
+# the race is an UPDATE, and che never needs to create a namespace with
+# project already set. The PUT then goes through, and the controller's watch
+# on the username annotation relabels the namespace at once.
+#
+# NEVER exempt by ServiceAccount name alone (matching the short name such as
+# devspaces-operator in any namespace): any user who can create a ServiceAccount
+# in their own namespace could then bypass this policy. Exempt only the exact
+# full usernames listed here. Change the operator namespace below if the
+# operator is installed elsewhere.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -34,6 +50,18 @@ spec:
       expression: >-
         request.userInfo.username != 'system:serviceaccount:project-labeler:project-labeler' &&
         !('project-labeler-admins' in request.userInfo.groups)
+    - name: not-devspaces-identities
+      # Exempt only the exact identities observed writing the username
+      # annotation on first login, and only that UPDATE: the audit log on a
+      # real cluster showed only the che ServiceAccount in openshift-devspaces
+      # sending the stale full PUT, and che never needs to create a namespace
+      # with project already set, so CREATE stays protected. matchConditions
+      # must ALL be true for the policy to apply, so this condition lets a
+      # request through only when it is an UPDATE by one of the two exact
+      # usernames below; see the comment at the top of this file.
+      expression: >-
+        !(request.operation == 'UPDATE' && (request.userInfo.username == 'system:serviceaccount:openshift-devspaces:che' ||
+        request.userInfo.username == 'system:serviceaccount:openshift-operators:devspaces-operator'))
   validations:
     - expression: >-
         (request.operation == 'CREATE' ? '' : oldObject.metadata.?labels[?'project'].orValue('')) ==

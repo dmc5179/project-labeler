@@ -68,7 +68,7 @@ func (m mapLookup) Lookup(_ context.Context, username string) (string, error) {
 func (mapLookup) Name() string { return "integration-fake" }
 
 var (
-	intLookup = mapLookup{users: map[string]string{"bob": "Team A", "dave": "Team A", "erin": "Team A", "frank": "Team A"}}
+	intLookup = mapLookup{users: map[string]string{"bob": "Team A", "dave": "Team A", "erin": "Team A", "frank": "Team A", "iris": "Team A", "kate": "Team A"}}
 	testEnv   *envtest.Environment
 	adminCfg  *rest.Config
 	adminCS   *kubernetes.Clientset
@@ -125,8 +125,16 @@ func runSuite(m *testing.M) int {
 			return 1
 		}
 	}
-	if err := grantMallory(ctx, adminCS); err != nil {
-		fmt.Fprintf(os.Stderr, "grant mallory: %v\n", err)
+	// grantNamespaceEditor gives get/patch/update/create on namespaces to the
+	// identities the VAP tests impersonate, so a denial is the VAP's, not
+	// RBAC's (create is needed by the che CREATE case in test l).
+	if err := grantNamespaceEditor(ctx, adminCS, "namespace-editor",
+		rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "mallory"},
+		rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "system:serviceaccount:openshift-devspaces:che"},
+		rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "system:serviceaccount:openshift-devspaces:che-dashboard"},
+		rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "system:serviceaccount:evil:devspaces-operator"},
+	); err != nil {
+		fmt.Fprintf(os.Stderr, "grant namespace editors: %v\n", err)
 		return 1
 	}
 
@@ -178,6 +186,10 @@ func startController() error {
 		UsernameAnnotation: usernameAnnotation, NamespaceTemplate: "<username>-devspaces",
 		LabelKey: labelKey, DefaultValue: defaultValue, SourceAnnotation: sourceAnnotation,
 		RetryAfter: 500 * time.Millisecond, MaxConcurrentReconciles: 2,
+		// Same first-login grace as the default --username-grace-period
+		// (shortened here): namespaces without the username annotation are
+		// left unlabelled for this long after creation.
+		UsernameGracePeriod: 30 * time.Second,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up controller: %w", err)
 	}
@@ -448,6 +460,116 @@ func TestIdentityFieldsChangeWarns(t *testing.T) {
 	}
 }
 
+// k. Dev Spaces first-login race: a namespace created without the username
+// annotation stays unlabelled during the grace period; when che adds the
+// annotation the watch event relabels it immediately with the looked-up value.
+func TestUsernameGracePeriodWaitsForAnnotation(t *testing.T) {
+	const name = "iris-devspaces"
+	createNamespace(t, name,
+		map[string]string{selectorKey: selectorValue},
+		nil) // no username annotation yet: the first-login state
+
+	// Well inside the 30s grace period: no label, no source annotation.
+	time.Sleep(time.Second)
+	ns, err := adminCS.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get namespace: %v", err)
+	}
+	if got, ok := ns.Labels[labelKey]; ok {
+		t.Fatalf("label set during the grace period: project=%q", got)
+	}
+	if got, ok := ns.Annotations[sourceAnnotation]; ok {
+		t.Fatalf("source annotation set during the grace period: %s=%q", sourceAnnotation, got)
+	}
+
+	// che adds the username annotation; the watch re-reconciles and the
+	// controller labels the namespace without waiting out the grace period.
+	patch := `{"metadata":{"annotations":{"` + usernameAnnotation + `":"iris"}}}`
+	if _, err := adminCS.CoreV1().Namespaces().Patch(ctx, name, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+		t.Fatalf("add username annotation: %v", err)
+	}
+	pollT(t, 20*time.Second, 250*time.Millisecond, func() (bool, string) {
+		ns, err := adminCS.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		if got := ns.Labels[labelKey]; got != "team-a" {
+			return false, fmt.Sprintf("label project=%q, want team-a after the annotation arrived", got)
+		}
+		return true, ""
+	})
+}
+
+// l. VAP: the Dev Spaces identities are exempt from the project-label policy,
+// so the stale full PUT che sends during first login (built from a copy read
+// before the label was set, and therefore dropping project) is allowed. The
+// same PUT by any other identity is denied, including an SA that only shares
+// the operator's short name in a different namespace. The exemption is exact
+// and UPDATE-only: a sibling SA in the same namespace (che-dashboard) is not
+// exempt, and even che cannot CREATE a namespace with project already set.
+func TestVAPExemptsDevSpacesIdentities(t *testing.T) {
+	const name = "kate-devspaces"
+	createNamespace(t, name,
+		map[string]string{selectorKey: selectorValue},
+		map[string]string{usernameAnnotation: "kate"})
+	waitForProjectLabel(t, name, "team-a")
+
+	// staleFullPUT returns a full-object copy that would drop the project
+	// label, the way che's first-login UPDATE does.
+	staleFullPUT := func() *corev1.Namespace {
+		ns, err := adminCS.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get namespace: %v", err)
+		}
+		ns = ns.DeepCopy()
+		delete(ns.Labels, labelKey)
+		return ns
+	}
+
+	// Exempt identity: the update is allowed (this is what fixes the race;
+	// the controller relabels from the watch event right after).
+	che := impersonatedClient(t, "system:serviceaccount:openshift-devspaces:che")
+	if _, err := che.CoreV1().Namespaces().Update(ctx, staleFullPUT(), metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("full UPDATE by system:serviceaccount:openshift-devspaces:che must be allowed: %v", err)
+	}
+	waitForProjectLabel(t, name, "team-a") // controller relabels from the annotation
+
+	// The same stale PUT by a normal user is denied by the policy.
+	mallory := impersonatedClient(t, "mallory")
+	_, err := mallory.CoreV1().Namespaces().Update(ctx, staleFullPUT(), metav1.UpdateOptions{})
+	if err == nil || !strings.Contains(err.Error(), managedByMsg) {
+		t.Fatalf("full UPDATE by mallory: err=%v, want denial containing %q", err, managedByMsg)
+	}
+
+	// An SA named devspaces-operator in another namespace is NOT exempt.
+	evil := impersonatedClient(t, "system:serviceaccount:evil:devspaces-operator")
+	_, err = evil.CoreV1().Namespaces().Update(ctx, staleFullPUT(), metav1.UpdateOptions{})
+	if err == nil || !strings.Contains(err.Error(), managedByMsg) {
+		t.Fatalf("full UPDATE by system:serviceaccount:evil:devspaces-operator: err=%v, want denial containing %q", err, managedByMsg)
+	}
+
+	// The che exemption is exact: a sibling ServiceAccount in the same
+	// namespace (che-dashboard) performing the same stale PUT is denied.
+	dashboard := impersonatedClient(t, "system:serviceaccount:openshift-devspaces:che-dashboard")
+	_, err = dashboard.CoreV1().Namespaces().Update(ctx, staleFullPUT(), metav1.UpdateOptions{})
+	if err == nil || !strings.Contains(err.Error(), managedByMsg) {
+		t.Fatalf("full UPDATE by system:serviceaccount:openshift-devspaces:che-dashboard: err=%v, want denial containing %q", err, managedByMsg)
+	}
+
+	// The exemption is UPDATE-only: even che cannot CREATE a namespace with
+	// project already preset (the first-login race is an UPDATE, and che never
+	// needs to create one carrying the label).
+	_, err = che.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "che-preset-project",
+			Labels: map[string]string{selectorKey: selectorValue, labelKey: "team-a"},
+		},
+	}, metav1.CreateOptions{})
+	if err == nil || !strings.Contains(err.Error(), managedByMsg) {
+		t.Fatalf("create with preset project by che: err=%v, want denial containing %q", err, managedByMsg)
+	}
+}
+
 // --- Helpers ---------------------------------------------------------------
 
 // poll runs fn until it returns true or the timeout elapses.
@@ -540,23 +662,25 @@ func warningClient(capture *warningCapture) (*kubernetes.Clientset, error) {
 	return kubernetes.NewForConfig(cfg)
 }
 
-// grantMallory gives the test user mallory get/patch/update on namespaces so
-// the VAP, not RBAC, is what denies the project patch in test d.
-func grantMallory(ctx context.Context, cs *kubernetes.Clientset) error {
+// grantNamespaceEditor gives the given subjects get/patch/update/create on
+// namespaces
+// so the VAP, not RBAC, decides the outcome of the requests in tests d, i and l
+// (the Dev Spaces identities impersonated there are otherwise unknown to RBAC).
+func grantNamespaceEditor(ctx context.Context, cs *kubernetes.Clientset, name string, subjects ...rbacv1.Subject) error {
 	role := &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: "mallory-namespace-editor"},
+		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Rules: []rbacv1.PolicyRule{{
 			APIGroups: []string{""}, Resources: []string{"namespaces"},
-			Verbs: []string{"get", "patch", "update"},
+			Verbs: []string{"get", "patch", "update", "create"},
 		}},
 	}
 	if _, err := cs.RbacV1().ClusterRoles().Create(ctx, role, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
 	}
 	binding := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: "mallory-namespace-editor"},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "mallory-namespace-editor"},
-		Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "mallory"}},
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+		Subjects:   subjects,
 	}
 	if _, err := cs.RbacV1().ClusterRoleBindings().Create(ctx, binding, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err

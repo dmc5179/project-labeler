@@ -99,14 +99,119 @@ func TestStaticLookupAppliesDefault(t *testing.T) {
 	}
 }
 
+// (a) Young namespace without the username annotation: inside the grace
+// period nothing is patched, and the reconcile is requeued for the remaining
+// grace time, independent of --retry-after.
+func TestYoungNamespaceWithoutUsernameWaitsForAnnotation(t *testing.T) {
+	ns := devSpacesNS("x-devspaces", "", nil)
+	created := metav1.NewTime(time.Unix(1700000000, 0))
+	ns.CreationTimestamp = created
+	lk := &fakeLookup{}
+	r := newReconciler(lk, ns)
+	r.UsernameGracePeriod = 30 * time.Second
+	r.Now = func() time.Time { return created.Add(10 * time.Second) } // 10s old
+
+	res, got, err := reconcileNS(t, r, "x-devspaces")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Labels["project"]; ok {
+		t.Fatalf("young namespace must not be labelled, labels=%v", got.Labels)
+	}
+	if _, ok := got.Annotations["project-labeler/source"]; ok {
+		t.Fatalf("source annotation must not be set, annotations=%v", got.Annotations)
+	}
+	if len(lk.calls) != 0 {
+		t.Fatalf("lookup must not run while waiting, calls=%v", lk.calls)
+	}
+	if res.RequeueAfter != 20*time.Second { // remaining grace
+		t.Fatalf("RequeueAfter=%v, want remaining grace 20s", res.RequeueAfter)
+	}
+
+	// The wait requeue is the remaining grace only, uncoupled from
+	// --retry-after (that interval re-checks namespaces that already got a
+	// fallback value).
+	r.RetryAfter = 15 * time.Second
+	res, _, _ = reconcileNS(t, r, "x-devspaces")
+	if res.RequeueAfter != 20*time.Second {
+		t.Fatalf("RequeueAfter=%v, want 20s regardless of RetryAfter", res.RequeueAfter)
+	}
+}
+
+// (e) A controller clock behind the API server gives a negative age: the
+// namespace is still not patched and not looked up, and the requeue stretches
+// to the grace period plus the skew (bounded, safe direction).
+func TestClockBehindAPIServerWaitsOutNegativeAge(t *testing.T) {
+	ns := devSpacesNS("x-devspaces", "", nil)
+	created := metav1.NewTime(time.Unix(1700000000, 0))
+	ns.CreationTimestamp = created
+	lk := &fakeLookup{}
+	r := newReconciler(lk, ns)
+	r.UsernameGracePeriod = 30 * time.Second
+	r.Now = func() time.Time { return created.Add(-10 * time.Second) } // 10s before creation
+
+	res, got, err := reconcileNS(t, r, "x-devspaces")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Labels["project"]; ok {
+		t.Fatalf("namespace must not be labelled, labels=%v", got.Labels)
+	}
+	if len(lk.calls) != 0 {
+		t.Fatalf("lookup must not run while waiting, calls=%v", lk.calls)
+	}
+	if res.RequeueAfter != 40*time.Second { // grace + 10s skew
+		t.Fatalf("RequeueAfter=%v, want grace+skew 40s", res.RequeueAfter)
+	}
+}
+
+// (b) A namespace older than the grace period gets the old behaviour: default
+// value with source no-username, requeued after RetryAfter.
 func TestMissingUsernameAppliesDefaultAndRequeues(t *testing.T) {
-	r := newReconciler(&fakeLookup{}, devSpacesNS("x-devspaces", "", nil))
-	res, ns, err := reconcileNS(t, r, "x-devspaces")
-	if err != nil || ns.Labels["project"] != "unknown" || ns.Annotations["project-labeler/source"] != SourceNoUsername {
-		t.Fatalf("err=%v labels=%v", err, ns.Labels)
+	ns := devSpacesNS("x-devspaces", "", nil)
+	ns.CreationTimestamp = metav1.NewTime(time.Now().Add(-5 * time.Minute))
+	r := newReconciler(&fakeLookup{}, ns)
+	r.UsernameGracePeriod = 2 * time.Minute
+
+	res, ns2, err := reconcileNS(t, r, "x-devspaces")
+	if err != nil || ns2.Labels["project"] != "unknown" || ns2.Annotations["project-labeler/source"] != SourceNoUsername {
+		t.Fatalf("err=%v labels=%v", err, ns2.Labels)
 	}
 	if res.RequeueAfter != time.Minute {
 		t.Fatalf("want requeue after 1m, got %v", res.RequeueAfter)
+	}
+}
+
+// (c) A grace period of 0 restores the old behaviour exactly, even for a
+// namespace created just now.
+func TestZeroGracePeriodAppliesDefaultAtOnce(t *testing.T) {
+	ns := devSpacesNS("x-devspaces", "", nil)
+	ns.CreationTimestamp = metav1.NewTime(time.Now())
+	r := newReconciler(&fakeLookup{}, ns) // UsernameGracePeriod zero value
+
+	res, ns2, err := reconcileNS(t, r, "x-devspaces")
+	if err != nil || ns2.Labels["project"] != "unknown" || ns2.Annotations["project-labeler/source"] != SourceNoUsername {
+		t.Fatalf("err=%v labels=%v", err, ns2.Labels)
+	}
+	if res.RequeueAfter != time.Minute {
+		t.Fatalf("want requeue after 1m, got %v", res.RequeueAfter)
+	}
+}
+
+// (d) A young namespace that already carries the username annotation is
+// labelled at once; the grace period only covers namespaces without it.
+func TestYoungNamespaceWithUsernameIsLabeledAtOnce(t *testing.T) {
+	ns := devSpacesNS("bob-devspaces", "oidc:bob", nil)
+	created := metav1.NewTime(time.Unix(1700000000, 0))
+	ns.CreationTimestamp = created
+	lk := &fakeLookup{values: map[string]string{"bob": "team-b"}}
+	r := newReconciler(lk, ns)
+	r.UsernameGracePeriod = 2 * time.Minute
+	r.Now = func() time.Time { return created.Add(time.Second) } // 1s old
+
+	_, got, err := reconcileNS(t, r, "bob-devspaces")
+	if err != nil || got.Labels["project"] != "team-b" || got.Annotations["project-labeler/source"] != "keycloak" {
+		t.Fatalf("err=%v labels=%v annotations=%v", err, got.Labels, got.Annotations)
 	}
 }
 

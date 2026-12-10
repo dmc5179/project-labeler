@@ -13,6 +13,19 @@
 #   the audit log, or run with Warn and watch for warnings during a first login.
 # - Admins pre-provisioning namespaces are in the group project-labeler-admins.
 #
+# Dev Spaces first-login race: seconds after creating the namespace, che adds
+# the username annotation with a full UPDATE (PUT) built from a copy read
+# before project-labeler set the project label, so that PUT would silently
+# drop project. vap-protect-label.yaml exempts exactly that UPDATE by the che
+# and operator ServiceAccounts (see that file) so the PUT goes through; the
+# controller's watch on the username annotation relabels at once.
+#
+# NEVER exempt by ServiceAccount name alone (matching the short name such as
+# devspaces-operator in any namespace): any user who can create a ServiceAccount
+# in their own namespace could then bypass this policy. Exempt only the exact
+# full username below, or the openshift-devspaces namespace prefix. Change the
+# operator namespace if the operator is installed elsewhere.
+#
 # Starts as Warn + Audit: it never blocks anything until promoted to Deny.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -33,8 +46,13 @@ spec:
         app.kubernetes.io/component: workspaces-namespace
   matchConditions:
     - name: not-devspaces-or-break-glass
+      # Exact full username for the operator's SA in the default install
+      # namespace (openshift-operators), plus the openshift-devspaces
+      # namespace prefix. Never match the SA name alone: see the comment at
+      # the top of this file.
       expression: >-
         !request.userInfo.username.startsWith('system:serviceaccount:openshift-devspaces:') &&
+        request.userInfo.username != 'system:serviceaccount:openshift-operators:devspaces-operator' &&
         !('project-labeler-admins' in request.userInfo.groups)
   validations:
     - expression: request.operation != 'CREATE'

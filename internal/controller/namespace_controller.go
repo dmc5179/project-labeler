@@ -67,10 +67,28 @@ type NamespaceReconciler struct {
 
 	// RetryAfter re-checks namespaces that got a fallback value.
 	RetryAfter time.Duration
+	// UsernameGracePeriod is how long a namespace without the username
+	// annotation is left unlabelled after its creation, giving Dev Spaces
+	// time to add the annotation on first login (see README, "Dev Spaces
+	// first-login race"). Zero restores the old behaviour: apply the default
+	// immediately.
+	UsernameGracePeriod time.Duration
+	// Now is the clock used to measure a namespace's age for the grace
+	// period. Defaults to time.Now; tests inject a fixed clock instead of
+	// sleeping.
+	Now func() time.Time
 	// DryRun logs intended changes without patching.
 	DryRun bool
 	// MaxConcurrentReconciles bounds parallel lookups.
 	MaxConcurrentReconciles int
+}
+
+// now returns the reconciler's clock.
+func (r *NamespaceReconciler) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
 }
 
 // Reconcile computes the desired label for one namespace and patches it.
@@ -98,6 +116,30 @@ func (r *NamespaceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 	switch {
 	case username == "":
+		if age := r.now().Sub(ns.CreationTimestamp.Time); r.UsernameGracePeriod > 0 && age < r.UsernameGracePeriod {
+			// First-login grace period: Dev Spaces creates the namespace and
+			// only adds the username annotation a second or two later, with a
+			// stale full PUT that would drop our label (see README). Leave the
+			// namespace untouched until the annotation arrives or the grace
+			// period runs out; the watch event for the annotation relabels at
+			// once.
+			remaining := r.UsernameGracePeriod - age
+			if age < 0 {
+				// The controller clock is behind the API server (the
+				// namespace's creationTimestamp lies in the future), so the
+				// wait stretches by the clock skew. Safe direction, but a
+				// persistent offset is an NTP smell worth one log line.
+				logger.Info("controller clock behind API server", "age", age.String())
+			}
+			// Requeue after the remaining grace only (floored at 1s to never
+			// busy-loop): --retry-after is the re-check interval for
+			// namespaces that already carry a fallback value, not the cadence
+			// for the grace window.
+			requeue := max(remaining, time.Second)
+			reconcileResults.WithLabelValues("waiting_for_username").Inc()
+			logger.V(1).Info("waiting for username annotation", "age", age.String(), "remaining", remaining.String())
+			return ctrl.Result{RequeueAfter: requeue}, nil
+		}
 		source = SourceNoUsername
 		result.RequeueAfter = r.RetryAfter
 	case r.NamespaceTemplate != "" &&
