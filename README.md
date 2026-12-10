@@ -117,7 +117,7 @@ by digest. To build your own (for example for a disconnected cluster's registry)
 
 ```bash
 go test ./...
-podman build -t <registry>/project-labeler:0.1.0 . && podman push <registry>/project-labeler:0.1.0
+podman build -t <registry>/project-labeler:0.1.1 . && podman push <registry>/project-labeler:0.1.1
 # optional: set your image in deploy/base/deployment.yaml, then:
 oc apply -k deploy/base          # project=unknown mode
 # later:
